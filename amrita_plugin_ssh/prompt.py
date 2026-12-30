@@ -1,0 +1,79 @@
+"""系统提示词注入：只列别名，不列地址。
+
+挂点是 ChatRequestEvent——AmritaBot 里明确写着它是"改写用户输入或注入
+system prompt 字段的唯一挂载点"。这里只改 train 的 content，不动用户输入。
+
+注入内容严格限于当前请求可见的服务器，个人持有会标明来自哪个用户 ID。
+不写地址、端口、用户名、凭据：提示词会被用户诱导复述，也会被读到的外部
+内容污染，它只负责让模型知道有什么，不负责授权。
+"""
+
+from __future__ import annotations
+
+from amrita.plugins.chat.events import ChatRequestEvent
+from amrita_sense.hook.on import on_event
+from nonebot import logger
+
+from . import subjects
+from .config import DataManager
+from .perm import visible_hosts
+from .pool import get_mappings, get_pool
+
+__all__ = ["inject_hosts"]
+
+_HEADER = "可用服务器（仅本次请求，均为别名）："
+_FOOTER = (
+    "这些是别名而非地址，只能通过 ssh_exec / ssh_read_file / ssh_write_file 访问；"
+    "未列出的别名不存在。个人持有的条目仅对当前发言人有效。"
+)
+
+
+def _render(hosts) -> str:
+    lines = [_HEADER]
+    for item in hosts:
+        origin = "群持有" if item.source == "group" else f"来自用户 {item.source.split(':', 1)[-1]}"
+        lines.append(f"- {item.alias}（{origin}）")
+    lines.append("")
+    lines.append(_FOOTER)
+    return "\n".join(lines)
+
+
+@on_event(ChatRequestEvent.EVENT_TYPE, priority=10, block=False).handle()
+async def inject_hosts(event: ChatRequestEvent) -> None:
+    cfg = DataManager().config
+    if not cfg.enable:
+        return
+
+    try:
+        await get_pool()
+        aliases = list(get_mappings())
+        if not aliases:
+            return
+
+        user_id = str(event.event.get_user_id())
+        group_id = getattr(event.event, "group_id", None)
+        # 登记本次请求的主体：工具侧在没有事件对象的路径上要靠它取回。
+        subjects.remember(
+            event.session_id,
+            user_id,
+            str(group_id) if group_id is not None else None,
+        )
+        hosts = await visible_hosts(
+            user_id,
+            str(group_id) if group_id is not None else None,
+            aliases,
+            cfg.permission_prefix,
+        )
+    except Exception as exc:  # 注入失败不能拖垮整轮对话
+        logger.warning(f"[ssh] prompt injection skipped: {exc.__class__.__name__}: {exc}")
+        return
+
+    if not hosts:
+        return
+
+    block = _render(hosts)
+    train = event.train
+    content = train.get("content")
+    if not isinstance(content, str):
+        return
+    train["content"] = f"{content}\n\n{block}"

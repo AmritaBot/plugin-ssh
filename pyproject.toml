@@ -1,0 +1,62 @@
+[project]
+name = "amrita-plugin-ssh"
+version = "0.1.0"
+description = "SSH access plugin for Amrita: predefined servers, permission nodes, per-scope isolation"
+readme = "README.md"
+requires-python = ">=3.10, <3.14"
+license = { text = "AGPL-3.0-or-later" }
+dependencies = [
+    "amrita>=1.13.0",
+    "mcp-ssh-reloaded>=1.0.0,<2.0.0",
+]
+
+[tool.nonebot]
+plugins = [
+    "nonebot_plugin_orm",
+]
+plugin_dirs = []
+
+[tool.amrita]
+plugins = ["amrita_plugin_ssh"]
+
+[tool.setuptools.packages.find]
+include = ["amrita_plugin_*"]
+
+[[tool.nonebot.adapters]]
+name = "OneBot V11"
+module_name = "nonebot.adapters.onebot.v11"
+
+[tool.uv]
+dev-dependencies = [
+    "ruff>=0.12.8",
+    "nonebot-plugin-orm[default]>=0.8.2",
+]
+package = true
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+    "F",
+    "W",
+    "E",
+    "UP",
+    "ASYNC",
+    "C4",
+    "T10",
+    "PYI",
+    "PT",
+    "Q",
+    "RUF",
+    "I",
+    "PERF",
+]
+ignore = [
+    "E501",
+    "UP037",
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
