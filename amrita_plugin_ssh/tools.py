@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from amrita_core.tools.manager import on_tools
@@ -87,6 +88,30 @@ def _clip(text: str, limit: int) -> str:
     return f"{head}\n\n...[输出已截断，共 {len(text)} 字符]...\n\n{tail}"
 
 
+class _ExecAsyncArgs(BaseModel):
+    """ssh_exec_async 的参数。"""
+
+    alias: str = Field(description="服务器别名")
+    command: str = Field(description="要后台执行的 shell 命令")
+    timeout: int = Field(default=300, description="后台任务超时秒数")
+
+
+class _CommandArgs(BaseModel):
+    """ssh_command 的参数。"""
+
+    alias: str = Field(description="服务器别名")
+    command_id: str = Field(description="后台命令 id")
+    action: str = Field(default="status", description="status / interrupt / input")
+    input_text: str = Field(default="", description="action=input 时送入的文本")
+
+
+class _SessionsArgs(BaseModel):
+    """ssh_sessions 的参数。"""
+
+    action: str = Field(default="list", description="list / close")
+    alias: str = Field(default="", description="action=close 时必填")
+
+
 class _ExecArgs(BaseModel):
     """ssh_exec 的参数。"""
 
@@ -156,6 +181,24 @@ _LIST = _schema(
     _ListArgs,
     "ssh_list_hosts",
     "列出当前请求可用的预定义服务器别名与来源。",
+)
+
+_EXEC_ASYNC = _schema(
+    _ExecAsyncArgs,
+    "ssh_exec_async",
+    "在预定义服务器上后台执行命令，立即返回 command_id，用于长任务。",
+)
+
+_COMMAND = _schema(
+    _CommandArgs,
+    "ssh_command",
+    "查询、中断或向后台命令送入输入。",
+)
+
+_SESSIONS = _schema(
+    _SessionsArgs,
+    "ssh_sessions",
+    "查看或关闭当前隔离域内的 SSH 会话。",
 )
 
 
@@ -287,3 +330,123 @@ async def _(ctx: ToolContext) -> str:
 def register() -> None:
     """导入即注册；保留显式入口，便于 __init__ 表达意图。"""
     return None
+
+
+@on_tools(_EXEC_ASYNC, custom_run=True, strict=True)
+async def _(ctx: ToolContext) -> str:
+    try:
+        args = _ExecAsyncArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias 与 command 为必填字符串"
+
+    try:
+        service, conn = await _resolve(ctx, args.alias)
+    except _Denied:
+        return _denied_text(args.alias)
+    except Exception:
+        return _denied_text(args.alias)
+
+    cfg = DataManager().config
+    timeout = max(1, min(args.timeout, cfg.max_timeout))
+    try:
+        command_id = await service.execute_async(conn, args.command, timeout=timeout)
+    except SSHError as exc:
+        return f"启动失败（{exc.category.value}）：{exc.message}"
+    except Exception as exc:
+        logger.warning(f"[ssh] async start failed: {exc.__class__.__name__}: {exc}")
+        return "启动失败：远端未接受本次命令"
+
+    return f"已在后台启动，command_id={command_id}；用 ssh_command 查询或中断。"
+
+
+@on_tools(_COMMAND, custom_run=True, strict=True)
+async def _(ctx: ToolContext) -> str:
+    try:
+        args = _CommandArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias 与 command_id 为必填字符串"
+
+    if args.action not in {"status", "interrupt", "input"}:
+        return "参数不合法：action 只接受 status / interrupt / input"
+
+    try:
+        service, _conn = await _resolve(ctx, args.alias)
+    except _Denied:
+        return _denied_text(args.alias)
+    except Exception:
+        return _denied_text(args.alias)
+
+    if args.action == "status":
+        status = service.get_command_status(args.command_id)
+        if not status:
+            return f"没有这个后台命令：{args.command_id}"
+        return _clip(json.dumps(status, ensure_ascii=False, default=str), 4000)
+
+    if args.action == "interrupt":
+        ok, message = service.interrupt(args.command_id)
+        return message or ("已中断" if ok else "中断失败")
+
+    ok, message, screen = await service.send_input(args.command_id, args.input_text)
+    parts = [message or ("已送入" if ok else "送入失败")]
+    if screen:
+        parts.append(_clip(screen, 2000))
+    return "\n\n".join(parts)
+
+
+@on_tools(_SESSIONS, custom_run=True, strict=True)
+async def _(ctx: ToolContext) -> str:
+    try:
+        args = _SessionsArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：action 只接受 list / close"
+
+    if args.action not in {"list", "close"}:
+        return "参数不合法：action 只接受 list / close"
+
+    try:
+        user_id, _group_id, session_id = _principal(ctx)
+    except _Denied:
+        return "当前上下文缺失"
+
+    pool = await get_pool()
+    scope = build_scope(session_id, user_id)
+    if scope not in pool:
+        return "当前没有活动的 SSH 会话"
+
+    service = await pool.acquire(scope)
+    by_host = {m.hostname: alias for alias, m in get_mappings().items()}
+
+    if args.action == "list":
+        sessions = await service.list_sessions()
+        lines = []
+        for info in sessions:
+            name = by_host.get(info.host)
+            if name is None:
+                # 不在映射表里的会话不列，地址不外露
+                continue
+            state = "执行中" if info.active_command else "空闲"
+            lines.append(f"- {name}（{info.username or '默认用户'}，{state}）")
+        return "\n".join(lines) or "当前没有活动的 SSH 会话"
+
+    if not args.alias:
+        return "参数不合法：action=close 需要 alias"
+
+    try:
+        service, _conn = await _resolve(ctx, args.alias)
+    except _Denied:
+        return _denied_text(args.alias)
+    except Exception:
+        return _denied_text(args.alias)
+
+    mapping = get_mappings().get(args.alias)
+    for info in await service.list_sessions():
+        if mapping is not None and info.host == mapping.hostname:
+            await service.close_session(
+                ConnectionParams(
+                    host=info.host,
+                    port=info.port,
+                    username=info.username,
+                )
+            )
+            return f"已关闭 {args.alias} 的会话"
+    return f"{args.alias} 当前没有活动会话"

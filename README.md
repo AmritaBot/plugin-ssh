@@ -89,6 +89,9 @@ lp group 789012 amrita_ssh.PROD_DB1
 | `ssh_read_file` | 读取远端文本文件，可指定字节上限 |
 | `ssh_write_file` | 写入远端文本文件 |
 | `ssh_list_hosts` | 列出当前请求可用的别名与来源 |
+| `ssh_exec_async` | 后台执行命令，立即返回 `command_id` |
+| `ssh_command` | 查询 / 中断 / 送入输入到后台命令 |
+| `ssh_sessions` | 查看或关闭当前隔离域内的会话 |
 
 工具常加载，开关状态固定。执行侧每次查表，提示词只负责让模型知道有什么，授权由执行侧负责。
 
