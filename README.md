@@ -106,7 +106,11 @@ lp group 789012 amrita_ssh.PROD_DB1
 
 ## 主体来源
 
-优先从 `chat_object` 的 AmritaBot 上下文取事件对象；某些路径（`/compact`、定时触发）的上下文为空，回退到按 `session_id` 登记的主体记录。两条路都只回答"这次请求是谁发的"，权限每次现查。
+主体来自信封。`ChatRequestEvent` 触发时把原始事件归一化成 `Envelope`，取 `actor.user_id` 与 `scope.id`，按 `session_id` 登记；工具侧再按 `session_id` 取回。
+
+信封由平台适配层填好，插件对具体平台无感知——OneBot、Telegram 或其他适配器都走同一条归一化路径。`/compact`、定时触发这类不经过 `ChatRequestEvent` 的路径没有信封，工具会按"取不到主体即拒绝"处理，方向是关闭的。
+
+权限每次现查，登记只承载"这次请求是谁发的"。
 
 ## 运行约束
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from amrita.plugins.chat.runtime import try_get_amrita_ctx
 from amrita_core.tools.manager import on_tools
 from amrita_core.tools.models import (
     FunctionDefinitionSchema,
@@ -42,24 +41,12 @@ def _audit(alias: str, user_id: str, group_id: str | None, reason: str) -> None:
 def _principal(ctx: ToolContext) -> tuple[str, str | None, str]:
     """取当前请求的主体与会话。
 
-    首选从 chat_object 的 AmritaBot 上下文里取事件——那里有真实的事件对象。
-    某些路径（/compact、定时触发）没有挂上下文，于是回退到提示词注入那一
-    步留下的主体登记。两条路都只用于"这次请求是谁发的"，权限仍然每次现查。
+    工具执行时手里只有 chat_object，信封不在这一层；主体由提示词注入那一步
+    从信封归一化后登记，这里按 session_id 取回。取不到就拒绝——失败方向是
+    关闭的，不会退化成"没有主体也算通过"。
     """
     chat = ctx.ctx.chat_object
     session_id = getattr(chat, "session_id", None) if chat is not None else None
-
-    if chat is not None:
-        amrita_ctx = try_get_amrita_ctx(chat)
-        if amrita_ctx is not None:
-            event = amrita_ctx["event"]
-            user_id = str(event.get_user_id())
-            group_id = getattr(event, "group_id", None)
-            return (
-                user_id,
-                (str(group_id) if group_id is not None else None),
-                chat.session_id,
-            )
 
     subject = subjects.get(session_id)
     if subject is None:

@@ -31,7 +31,6 @@ __plugin_meta__ = PluginMetadata(
         "amrita_ssh.<ALIAS> 即可使用 ssh_exec 等工具。"
     ),
     type="application",
-    supported_adapters={"~onebot.v11"},
 )
 
 _driver = get_driver()

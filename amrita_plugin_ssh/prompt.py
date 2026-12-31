@@ -10,6 +10,7 @@ system prompt 字段的唯一挂载点"。这里只改 train 的 content，用�
 
 from __future__ import annotations
 
+from amrita.platform.shim import envelope_from
 from amrita.plugins.chat.events import ChatRequestEvent
 from amrita_sense.hook.on import on_event
 from nonebot import logger
@@ -50,19 +51,18 @@ async def inject_hosts(event: ChatRequestEvent) -> None:
         if not aliases:
             return
 
-        user_id = str(event.event.get_user_id())
-        group_id = getattr(event.event, "group_id", None)
-        # 登记本次请求的主体：工具侧在没有事件对象的路径上要靠它取回。
-        subjects.remember(
-            event.session_id,
-            user_id,
-            str(group_id) if group_id is not None else None,
-        )
+        # 从信封取主体：信封是平台无关的归一化入站事件，actor 与 scope
+        # 已经由适配器层填好，插件不必知道是 OneBot 还是别的平台。
+        envelope = envelope_from(event.event, event.bot, strict=False)
+        if envelope is None:
+            logger.debug("[ssh] prompt injection skipped: unsupported event")
+            return
+        user_id = envelope.actor.user_id
+        group_id = envelope.scope.id if envelope.is_group else None
+        # 登记本次请求的主体：工具侧在拿不到信封的路径上要靠它取回。
+        subjects.remember(event.session_id, user_id, group_id)
         hosts = await visible_hosts(
-            user_id,
-            str(group_id) if group_id is not None else None,
-            aliases,
-            cfg.permission_prefix,
+            user_id, group_id, aliases, cfg.permission_prefix
         )
     except Exception as exc:  # 注入失败只记录日志，对话继续
         logger.warning(f"[ssh] prompt injection skipped: {exc.__class__.__name__}: {exc}")
