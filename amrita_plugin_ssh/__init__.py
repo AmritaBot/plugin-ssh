@@ -3,9 +3,9 @@
 能力边界：
 
 - 只能访问映射表里预定义的服务器，alias 必须匹配 ``[A-Z][A-Z0-9_]*``；
-- 权限节点为 ``<prefix><ALIAS>``，三态求值、deny-overrides、不继承权限组；
-- 隔离域是 ``session_id|user_id``，每个域一套独立实例，不共享 shell；
-- 工具常加载，执行侧查表；未持有与不存在对外同构，都回答 host 不存在。
+- 权限节点为 ``<prefix><ALIAS>``，三态求值、deny-overrides、按节点精确匹配；
+- 隔离域是 ``session_id|user_id``，每个域一套独立实例与独立 shell；
+- 工具常加载，执行侧查表；未持有与不存在对外同构，统一回答 host 不存在。
 """
 
 from __future__ import annotations

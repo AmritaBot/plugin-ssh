@@ -1,11 +1,11 @@
-"""系统提示词注入：只列别名，不列地址。
+"""系统提示词注入：只列别名与来源。
 
 挂点是 ChatRequestEvent——AmritaBot 里明确写着它是"改写用户输入或注入
-system prompt 字段的唯一挂载点"。这里只改 train 的 content，不动用户输入。
+system prompt 字段的唯一挂载点"。这里只改 train 的 content，用户输入原样保留。
 
 注入内容严格限于当前请求可见的服务器，个人持有会标明来自哪个用户 ID。
-不写地址、端口、用户名、凭据：提示词会被用户诱导复述，也会被读到的外部
-内容污染，它只负责让模型知道有什么，不负责授权。
+地址、端口、用户名、凭据留在映射表：提示词会被用户诱导复述，也会被读到的
+外部内容污染，它只负责让模型知道有什么，授权由执行侧负责。
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ async def inject_hosts(event: ChatRequestEvent) -> None:
             aliases,
             cfg.permission_prefix,
         )
-    except Exception as exc:  # 注入失败不能拖垮整轮对话
+    except Exception as exc:  # 注入失败只记录日志，对话继续
         logger.warning(f"[ssh] prompt injection skipped: {exc.__class__.__name__}: {exc}")
         return
 

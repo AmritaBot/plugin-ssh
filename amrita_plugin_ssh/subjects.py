@@ -1,10 +1,10 @@
 """请求主体登记：session_id -> (user_id, group_id)。
 
-工具执行时能拿到的只有 chat_object.session_id，拿不到事件对象。而权限
-必须按"发起本次请求的人"判，不是按会话起点判——所以由提示词注入那一
-步把主体记下来，工具侧按 session_id 取回。
+工具执行时能拿到的只有 chat_object.session_id，事件对象在部分路径上不可得。
+而权限必须按"发起本次请求的人"判，所以由提示词注入那一步把主体记下来，
+工具侧按 session_id 取回。
 
-这不是权限缓存，只是一次请求的上下文传递。权限每次都现查，避免"当时
+这里只做一次请求的上下文传递。权限每次都现查，避免"当时
 有权限、现在没有"的陈旧判断。
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-#: 登记条目的存活时间。比一轮对话长得多，又不会无限堆积。
+#: 登记条目的存活时间。比一轮对话长得多，同时避免无限堆积。
 TTL_SECONDS = 3600.0
 
 

@@ -1,17 +1,17 @@
-"""权限求值：三态、deny-overrides、不继承。
+"""权限求值：三态、deny-overrides、按节点精确匹配。
 
-为什么不用 ``nodelib.Permissions.check_permission``：
+为什么只读成员自身的权限字典：
 
 1. 它逐段向上求值，``amrita``、``amrita_ssh``、``amrita_ssh.*`` 任意一级为
    true 就返回 true，于是持有 ``amrita_ssh.*`` 等于持有全部服务器；
-2. 它返回 bool，分不出"没配"和"配了 false"，而"显式 false 必须拒绝"依赖
+2. 它返回 bool，"没配"与"配了 false"在返回值上相同，而"显式 false 必须拒绝"依赖
    这个区分；
 3. ``perm/API/rules.py`` 的检查还会先展开权限组并追加 ``default`` /
    ``default_group`` 兜底组，只要有人往 default 组塞了 ``amrita_ssh.*``，
    全员立刻都持有。
 
-所以这里只读成员自身的 ``permissions`` 字典，按三态自己算。权限组不进求值
-——组是运维组织方式，不该成为隐式的放行通道。
+所以这里只读成员自身的 ``permissions`` 字典，按三态自己算。求值只走成员字典
+——组是运维组织方式，放行通道只有成员字典。
 """
 
 from __future__ import annotations
@@ -50,15 +50,14 @@ class Visibility:
 
 
 def node_for(alias: str, prefix: str = "amrita_ssh.") -> str:
-    """权限节点全路径。alias 已由 ServerMapping 保证不含点号。"""
+    """权限节点全路径。alias 由 ServerMapping 保证点安全，路径保持单层。"""
     return f"{prefix}{alias}"
 
 
 def state_of(permissions: dict[str, Any] | None, node: str) -> bool | None:
     """三态读取：True / False / None（未配置）。
 
-    只做精确匹配，不做前缀展开——展开就是继承，继承就是这个方案要绕开
-    的东西。
+    只做精确匹配；前缀展开等于继承，继承正是这个方案要绕开的东西。
     """
     if not permissions:
         return None
@@ -70,7 +69,7 @@ def state_of(permissions: dict[str, Any] | None, node: str) -> bool | None:
 def combine(group_state: bool | None, user_state: bool | None) -> Decision:
     """deny-overrides：任何一方显式 false 就拒绝，任何一方 true 就允许。
 
-    群先用户后只影响求值顺序与审计记录的顺序，不改变结果。
+    群先用户后只影响求值顺序与审计记录的顺序，判定结果一致。
     """
     if group_state is False or user_state is False:
         return Decision.DENY
@@ -80,7 +79,7 @@ def combine(group_state: bool | None, user_state: bool | None) -> Decision:
 
 
 async def _member_permissions(member_id: str, kind: str) -> dict[str, Any]:
-    """读取成员自身的权限字典（不展开权限组）。"""
+    """读取成员自身的权限字典（只读成员字典，组不参与）。"""
     store = PermissionStorage()
     data = await store.get_member_permission(str(member_id), kind)  # type: ignore[arg-type]
     return dict(data.permissions or {})
@@ -112,8 +111,8 @@ async def visible_hosts(
     """当前主体可见的服务器列表，带来源标注。
 
     来源只用于提示词展示与审计：``group`` 表示群持有，``user:<id>`` 表示
-    来自该用户的个人持有。个人持有在群里也只在"当前请求"里出现，不会沉淀
-    成群共享能力——执行侧仍按当前发言人重新判定。
+    来自该用户的个人持有。个人持有在群里只在"当前请求"里出现，作用范围就是
+    这一次请求——执行侧仍按当前发言人重新判定。
     """
     user_perms = await _member_permissions(user_id, "user")
     group_perms = (

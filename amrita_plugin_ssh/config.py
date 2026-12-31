@@ -1,8 +1,8 @@
 """SSH 插件配置。
 
-映射表本身不放在配置里：它是一份 alias -> 真实连接 的声明，改动等于改
+映射表独立于配置：它是一份 alias -> 真实连接 的声明，改动等于改
 白名单，所以只从独立 JSON 文件读取，由超管维护（lp 命令本身也只有超管
-可用）。配置项只描述行为，不描述凭据。
+可用）。配置项只描述行为，凭据留在映射表。
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ class Config(BaseModel):
         default="",
         description=(
             "预定义服务器映射 JSON 文件路径。留空表示没有任何可用服务器，"
-            "此时所有 SSH 工具都只会回答 host 不存在。"
+            "此时所有 SSH 工具统一回答 host 不存在。"
         ),
     )
     permission_prefix: str = Field(

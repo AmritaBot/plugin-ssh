@@ -1,10 +1,10 @@
 """映射表加载与按隔离域的实例池。
 
 映射表是唯一的地址来源：alias 进，真实地址/端口/凭据从映射里出。调用方
-递来的字符串永远不会成为 hostname，``~/.ssh/config`` 与 ``OVRD_*`` 也不参与
-解析（mcp-ssh-reloaded 1.0.0 的 ServerMapping 语义）。
+hostname 只来自映射表，解析只走映射表（mcp-ssh-reloaded 1.0.0 的 ServerMapping
+语义）。
 
-池按隔离域持有独立的 SSHService，所以两个域连同一台机器也不会共享会话。
+池按隔离域持有独立的 SSHService，所以两个域连同一台机器时各自独立。
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def load_mappings(path: str) -> dict[str, ServerMapping]:
     """从 JSON 读取预定义服务器。
 
     支持两种形状：``{"ALIAS": {...}}`` 与 ``[{"alias": "ALIAS", ...}]``。
-    alias 非法、端口越界、缺 hostname 都会在构造时抛，不会等到拨号才炸。
+    alias 非法、端口越界、缺 hostname 都会在构造时抛错。
     """
     if not path:
         return {}
@@ -79,9 +79,9 @@ def load_mappings(path: str) -> dict[str, ServerMapping]:
 def build_scope(session_id: str, user_id: str) -> str:
     """隔离域：会话 + 发言人。
 
-    只用 session_id 不行：群里的 session_id 是群维度，不含发言人，整个群会
-    共用一个 shell，A 的 cd / sudo / export 全留给 B，而权限是按发言人分别
-    判定的。加上 user_id 正好把每个人隔开。
+    群里的 session_id 只到群维度，叠加 user_id 之后每人各自独立：单用群号会
+    让整个群共用一个 shell，A 的 cd / sudo / export 全留给 B，而权限是按发言人
+    分别判定的。
     """
     return f"{session_id}|{user_id}"
 
@@ -92,7 +92,7 @@ def _make_config(cfg) -> ServerConfig:
         max_timeout=cfg.max_timeout,
         max_workers=cfg.max_workers_per_service,
         max_sessions=cfg.max_sessions_per_service,
-        # 只允许映射表里的 alias；未声明的一律报 host 不存在。
+        # 只允许映射表里的 alias；未声明的统一报 host 不存在。
         mappings_only=True,
         strict_alias=True,
     )
@@ -101,7 +101,7 @@ def _make_config(cfg) -> ServerConfig:
 def get_mappings() -> dict[str, ServerMapping]:
     """最近一次加载的映射表快照。
 
-    池本身不暴露映射表（它只负责实例生命周期），所以插件自己留一份，供
+    池只负责实例生命周期，映射表由插件自己留一份，供
     工具做 alias 存在性检查与提示词渲染。返回副本，避免调用方改到内部表。
     """
     return dict(_current_mappings)

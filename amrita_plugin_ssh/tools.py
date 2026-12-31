@@ -1,8 +1,7 @@
 """SSH 工具：常加载，执行侧查表。
 
-工具本身不做权限判断的"表现"，只做事实陈述：拿不到上下文、alias 不存在、
-主体未持有，一律回答 host 不存在。真正的门在 ``_resolve`` 里——提示词只负责
-让模型知道有什么，不负责授权。
+工具只做事实陈述：上下文缺失、alias 不存在、主体未持有，一律回答 host 不存在。
+真正的门在 ``_resolve`` 里——提示词只负责让模型知道有什么，授权由执行侧负责。
 """
 
 from __future__ import annotations
@@ -150,14 +149,14 @@ _WRITE = _schema(
         "alias": ("string", "服务器别名"),
         "path": ("string", "远端文件路径"),
         "content": ("string", "要写入的文本内容"),
-        "append": ("boolean", "是否追加而不是覆盖"),
+        "append": ("boolean", "追加写入；默认覆盖"),
     },
     ["alias", "path", "content"],
 )
 
 _LIST = _schema(
     "ssh_list_hosts",
-    "列出当前请求可用的预定义服务器别名与用途。不返回地址、端口或用户名。",
+    "列出当前请求可用的预定义服务器别名与用途，只返回别名与来源。",
     {},
     [],
 )
@@ -179,7 +178,7 @@ async def _(ctx: ToolContext) -> str:
         service, conn = await _resolve(ctx, alias)
     except _Denied:
         return _denied_text(alias)
-    except Exception as exc:  # 上下文缺失等，不把内部原因抛给模型
+    except Exception as exc:  # 上下文缺失等，内部原因只进日志
         logger.warning(f"[ssh] resolve failed: {exc.__class__.__name__}")
         return _denied_text(alias)
 
@@ -260,7 +259,7 @@ async def _(ctx: ToolContext) -> str:
     try:
         user_id, group_id, _session_id = _principal(ctx)
     except _Denied:
-        return "当前上下文不可用"
+        return "当前上下文缺失"
 
     cfg = DataManager().config
     await get_pool()
