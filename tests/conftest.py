@@ -54,7 +54,8 @@ def _load(name: str):
     spec = importlib.util.spec_from_file_location(
         f"plugin_ssh.{name}", os.path.join(BASE, f"{name}.py")
     )
-    assert spec is not None and spec.loader is not None, f"cannot load {name}"
+    assert spec is not None, f"no spec for {name}"
+    assert spec.loader is not None, f"no loader for {name}"
     mod = importlib.util.module_from_spec(spec)
     sys.modules[f"plugin_ssh.{name}"] = mod
     spec.loader.exec_module(mod)
