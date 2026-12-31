@@ -10,6 +10,7 @@ system prompt 字段的唯一挂载点"。这里只改 train 的 content，用�
 
 from __future__ import annotations
 
+from amrita.platform.dto import Envelope
 from amrita.platform.shim import envelope_from
 from amrita.plugins.chat.events import ChatRequestEvent
 from amrita_sense.hook.on import on_event
@@ -53,7 +54,13 @@ async def inject_hosts(event: ChatRequestEvent) -> None:
 
         # 从信封取主体：信封是平台无关的归一化入站事件，actor 与 scope
         # 已经由适配器层填好，插件不必知道是 OneBot 还是别的平台。
-        envelope = envelope_from(event.event, event.bot, strict=False)
+        # 挂点仍可能给原生事件，也可能已经是信封，两种都接住。
+        target = event.event
+        envelope = (
+            target
+            if isinstance(target, Envelope)
+            else envelope_from(target, getattr(event, "bot", None), strict=False)
+        )
         if envelope is None:
             logger.debug("[ssh] prompt injection skipped: unsupported event")
             return
