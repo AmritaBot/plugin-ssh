@@ -6,18 +6,18 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from amrita_core.tools.manager import on_tools
 from amrita_core.tools.models import (
     FunctionDefinitionSchema,
     FunctionParametersSchema,
-    FunctionPropertySchema,
     ToolContext,
 )
 from mcp_ssh_reloaded import ConnectionParams, SSHError
 from mcp_ssh_reloaded.isolation import is_valid_alias
 from nonebot import logger
+from pydantic import BaseModel, Field, ValidationError
 
 from . import subjects
 from .config import DataManager
@@ -87,65 +87,75 @@ def _clip(text: str, limit: int) -> str:
     return f"{head}\n\n...[输出已截断，共 {len(text)} 字符]...\n\n{tail}"
 
 
+class _ExecArgs(BaseModel):
+    """ssh_exec 的参数。"""
+
+    alias: str = Field(description="服务器别名，例如 PROD_DB1")
+    command: str = Field(description="要执行的 shell 命令")
+    timeout: int = Field(default=0, description="超时秒数，0 表示使用默认值")
+
+
+class _ReadArgs(BaseModel):
+    """ssh_read_file 的参数。"""
+
+    alias: str = Field(description="服务器别名")
+    path: str = Field(description="远端文件路径")
+    max_bytes: int = Field(default=0, description="最多读取的字节数，0 表示不限")
+
+
+class _WriteArgs(BaseModel):
+    """ssh_write_file 的参数。"""
+
+    alias: str = Field(description="服务器别名")
+    path: str = Field(description="远端文件路径")
+    content: str = Field(description="要写入的文本内容")
+    append: bool = Field(default=False, description="追加写入；默认覆盖")
+
+
+class _ListArgs(BaseModel):
+    """ssh_list_hosts 没有参数。"""
+
+
 def _schema(
+    model: type[BaseModel],
     name: str,
     description: str,
-    props: dict[str, tuple[Any, str]],
-    required: list[str],
 ) -> FunctionDefinitionSchema:
+    """由 pydantic 模型推导 schema。
+
+    字段名、类型、默认值与 required 只在模型上声明一次，JSON Schema 交给
+    pydantic 生成，再经框架的模型校验落成 FunctionParametersSchema。
+    不再手工拼 dict，也就不需要用 cast 抹掉类型。
+    """
     return FunctionDefinitionSchema(
         name=name,
         description=description,
-        parameters=FunctionParametersSchema(
-            type="object",
-            properties={
-                key: FunctionPropertySchema(type=cast(Any, kind), description=desc)
-                for key, (kind, desc) in props.items()
-            },
-            required=required,
-        ),
+        parameters=FunctionParametersSchema.model_validate(model.model_json_schema()),
     )
 
 
 _EXEC = _schema(
+    _ExecArgs,
     "ssh_exec",
     "在预定义服务器上执行一条命令。只能使用提示词中列出的别名。",
-    {
-        "alias": ("string", "服务器别名，例如 PROD_DB1"),
-        "command": ("string", "要执行的 shell 命令"),
-        "timeout": ("integer", "超时秒数，默认 30"),
-    },
-    ["alias", "command"],
 )
 
 _READ = _schema(
+    _ReadArgs,
     "ssh_read_file",
     "读取预定义服务器上的文本文件，可指定字节上限。",
-    {
-        "alias": ("string", "服务器别名"),
-        "path": ("string", "远端文件路径"),
-        "max_bytes": ("integer", "最多读取的字节数"),
-    },
-    ["alias", "path"],
 )
 
 _WRITE = _schema(
+    _WriteArgs,
     "ssh_write_file",
     "向预定义服务器写入文本文件。",
-    {
-        "alias": ("string", "服务器别名"),
-        "path": ("string", "远端文件路径"),
-        "content": ("string", "要写入的文本内容"),
-        "append": ("boolean", "追加写入；默认覆盖"),
-    },
-    ["alias", "path", "content"],
 )
 
 _LIST = _schema(
+    _ListArgs,
     "ssh_list_hosts",
-    "列出当前请求可用的预定义服务器别名与用途，只返回别名与来源。",
-    {},
-    [],
+    "列出当前请求可用的预定义服务器别名与来源。",
 )
 
 
@@ -155,10 +165,13 @@ def _denied_text(alias: str) -> str:
 
 @on_tools(_EXEC, custom_run=True, strict=True)
 async def _(ctx: ToolContext) -> str:
-    alias = str(ctx.data.get("alias", ""))
-    command = str(ctx.data.get("command", ""))
+    try:
+        args = _ExecArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias 与 command 为必填字符串"
+    alias, command = args.alias, args.command
     cfg = DataManager().config
-    timeout = int(ctx.data.get("timeout") or cfg.default_timeout)
+    timeout = args.timeout or cfg.default_timeout
     timeout = max(1, min(timeout, cfg.max_timeout))
 
     try:
@@ -187,11 +200,13 @@ async def _(ctx: ToolContext) -> str:
 
 @on_tools(_READ, custom_run=True, strict=True)
 async def _(ctx: ToolContext) -> str:
-    alias = str(ctx.data.get("alias", ""))
-    path = str(ctx.data.get("path", ""))
+    try:
+        args = _ReadArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias 与 path 为必填字符串"
+    alias, path = args.alias, args.path
     cfg = DataManager().config
-    max_bytes = ctx.data.get("max_bytes")
-    max_bytes = int(max_bytes) if max_bytes else None
+    max_bytes = args.max_bytes or None
 
     try:
         service, conn = await _resolve(ctx, alias)
@@ -216,10 +231,11 @@ async def _(ctx: ToolContext) -> str:
 
 @on_tools(_WRITE, custom_run=True, strict=True)
 async def _(ctx: ToolContext) -> str:
-    alias = str(ctx.data.get("alias", ""))
-    path = str(ctx.data.get("path", ""))
-    content = str(ctx.data.get("content", ""))
-    append = bool(ctx.data.get("append", False))
+    try:
+        args = _WriteArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias、path、content 为必填字符串"
+    alias, path, content, append = args.alias, args.path, args.content, args.append
 
     try:
         service, conn = await _resolve(ctx, alias)
@@ -242,6 +258,11 @@ async def _(ctx: ToolContext) -> str:
 @on_tools(_LIST, custom_run=True, strict=True)
 async def _(ctx: ToolContext) -> str:
     from .perm import visible_hosts
+
+    try:
+        _ListArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：本工具不接受参数"
 
     try:
         user_id, group_id, _session_id = _principal(ctx)
