@@ -20,7 +20,9 @@ from . import prompt, subjects, tools  # noqa: E402
 from .pool import (  # noqa: E402
     reset_pool,
     start_maintenance,
+    start_prompt_clean,
     stop_maintenance,
+    stop_prompt_clean,
 )
 
 __plugin_meta__ = PluginMetadata(
@@ -35,6 +37,8 @@ __plugin_meta__ = PluginMetadata(
 
 _driver = get_driver()
 _driver.on_startup(start_maintenance)
+_driver.on_startup(start_prompt_clean)
+_driver.on_shutdown(stop_prompt_clean)
 _driver.on_shutdown(stop_maintenance)
 _driver.on_shutdown(reset_pool)
 

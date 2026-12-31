@@ -47,6 +47,13 @@ class Config(BaseModel):
     maintenance_interval: float = Field(
         default=60.0, description="后台回收任务的扫描间隔（秒）"
     )
+    prompt_clean_interval: float = Field(
+        default=300.0, description="提示符自愈扫描间隔（秒）"
+    )
+    prompt_clean_threshold: float = Field(
+        default=30.0,
+        description="提示符检测置信度低于该值时自动重置（0~100，越低越保守）",
+    )
 
 
 class DataManager(BaseDataManager[Config]):

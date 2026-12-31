@@ -13,7 +13,7 @@ import asyncio
 import json
 from typing import Any
 
-from mcp_ssh_reloaded import ServerMapping, SSHServicePool
+from mcp_ssh_reloaded import ConnectionParams, ServerMapping, SSHServicePool
 from mcp_ssh_reloaded.models import DeviceFamily, ServerConfig
 from nonebot import logger
 
@@ -26,7 +26,9 @@ __all__ = [
     "load_mappings",
     "reset_pool",
     "start_maintenance",
+    "start_prompt_clean",
     "stop_maintenance",
+    "stop_prompt_clean",
 ]
 
 _pool: SSHServicePool | None = None
@@ -34,6 +36,8 @@ _pool_key: tuple[Any, ...] | None = None
 _current_mappings: dict[str, ServerMapping] = {}
 _maintenance: asyncio.Task[None] | None = None
 _stop_event: asyncio.Event | None = None
+_cleaner: asyncio.Task[None] | None = None
+_clean_stop: asyncio.Event | None = None
 
 
 def load_mappings(path: str) -> dict[str, ServerMapping]:
@@ -183,3 +187,94 @@ async def stop_maintenance() -> None:
             _maintenance.cancel()
         _maintenance = None
     _stop_event = None
+
+
+async def _clean_once(threshold: float) -> int:
+    """扫一遍池内会话，把失配的提示符检测重置掉。
+
+    只处理已有 prompt_pattern 的会话：没有 pattern 说明这套检测还没建立，
+    重置没有意义。正在执行命令的会话跳过——这时候重抓提示符会把输出
+    边界判定打断。
+    """
+    pool = await get_pool()
+    cleaned = 0
+    for scope in pool.scopes():
+        try:
+            service = await pool.acquire(scope)
+            sessions = await service.list_sessions()
+        except Exception as exc:
+            logger.warning(f"[ssh] prompt clean skipped {scope}: {exc.__class__.__name__}")
+            continue
+
+        for info in sessions:
+            if info.active_command:
+                continue
+            conn = ConnectionParams(
+                host=info.host,
+                port=info.port,
+                username=info.username,
+            )
+            try:
+                diag = await service.get_diagnostics(conn)
+            except Exception:
+                continue
+            if not diag.prompt_pattern:
+                continue
+            if diag.prompt_detection_confidence >= threshold:
+                continue
+            try:
+                if await service.reset_prompt(conn):
+                    cleaned += 1
+                    logger.info(f"[ssh] prompt detection reset in {scope}")
+            except Exception as exc:
+                logger.warning(f"[ssh] prompt reset failed: {exc.__class__.__name__}")
+    return cleaned
+
+
+async def _prompt_clean_loop(
+    interval: float, stop: asyncio.Event, threshold: float
+) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+            break
+        except asyncio.TimeoutError:
+            pass
+        try:
+            await _clean_once(threshold)
+        except Exception as exc:
+            logger.warning(f"[ssh] prompt clean failed: {exc.__class__.__name__}: {exc}")
+
+
+async def start_prompt_clean() -> None:
+    """启动提示符自愈任务。"""
+    global _cleaner, _clean_stop
+
+    if _cleaner is not None and not _cleaner.done():
+        return
+
+    cfg = DataManager().config
+    _clean_stop = asyncio.Event()
+    _cleaner = asyncio.create_task(
+        _prompt_clean_loop(
+            cfg.prompt_clean_interval,
+            _clean_stop,
+            cfg.prompt_clean_threshold,
+        ),
+        name="amrita-ssh-prompt-clean",
+    )
+    logger.info("[ssh] prompt clean started")
+
+
+async def stop_prompt_clean() -> None:
+    global _cleaner, _clean_stop
+
+    if _clean_stop is not None:
+        _clean_stop.set()
+    if _cleaner is not None:
+        try:
+            await asyncio.wait_for(_cleaner, timeout=5)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            _cleaner.cancel()
+        _cleaner = None
+    _clean_stop = None

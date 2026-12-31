@@ -29,6 +29,8 @@ amrita plugin install amrita-plugin-ssh
 | `max_timeout` | `300` | 命令最大超时（秒） |
 | `max_output_chars` | `8000` | 返回给模型的最大字符数 |
 | `maintenance_interval` | `60` | 后台回收任务的扫描间隔（秒） |
+| `prompt_clean_interval` | `300` | 提示符自愈扫描间隔（秒） |
+| `prompt_clean_threshold` | `30` | 置信度低于该值时重置提示符检测（0~100） |
 
 ## 映射表
 
@@ -120,6 +122,7 @@ lp group 789012 amrita_ssh.PROD_DB1
 ## 运行约束
 
 - 映射表通过文件维护，池会按文件与参数哈希自动重建。
+- 提示符检测会自愈：后台按间隔扫描，置信度跌破阈值就清空并重抓，正在执行命令的会话跳过。
 - 池的淘汰按 LRU 进行，单个域内的连接数由 `max_sessions_per_service` 兜底。
 - 审计日志记录 alias、主体与判定原因，命令内容留在远端。
 
