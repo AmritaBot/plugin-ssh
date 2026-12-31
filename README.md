@@ -92,6 +92,8 @@ lp group 789012 amrita_ssh.PROD_DB1
 | `ssh_exec_async` | 后台执行命令，立即返回 `command_id` |
 | `ssh_command` | 查询 / 中断 / 送入输入到后台命令 |
 | `ssh_sessions` | 查看或关闭当前隔离域内的会话 |
+| `ssh_probe` | 描述目标主机与工具版本，输出已脱敏 |
+| `ssh_read_image` | 读取远端图片的类型、尺寸与字节数 |
 
 工具常加载，开关状态固定。执行侧每次查表，提示词只负责让模型知道有什么，授权由执行侧负责。
 

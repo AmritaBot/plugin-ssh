@@ -25,7 +25,7 @@ __all__ = ["inject_hosts"]
 
 _HEADER = "可用服务器（仅本次请求，均为别名）："
 _FOOTER = (
-    "这些是别名而非地址，只能通过 ssh_exec / ssh_exec_async / ssh_command / ssh_read_file / ssh_write_file / ssh_sessions 访问；"
+    "这些是别名而非地址，只能通过 ssh_exec / ssh_exec_async / ssh_command / ssh_read_file / ssh_write_file / ssh_sessions / ssh_probe / ssh_read_image 访问；"
     "未列出的别名不存在。个人持有的条目仅对当前发言人有效。"
 )
 

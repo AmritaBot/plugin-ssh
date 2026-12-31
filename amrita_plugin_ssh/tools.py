@@ -105,6 +105,20 @@ class _CommandArgs(BaseModel):
     input_text: str = Field(default="", description="action=input 时送入的文本")
 
 
+class _ProbeArgs(BaseModel):
+    """ssh_probe 的参数。"""
+
+    alias: str = Field(description="服务器别名")
+
+
+class _ReadImageArgs(BaseModel):
+    """ssh_read_image 的参数。"""
+
+    alias: str = Field(description="服务器别名")
+    path: str = Field(description="远端图片路径")
+    max_bytes: int = Field(default=0, description="最多读取的字节数，0 表示使用默认上限")
+
+
 class _SessionsArgs(BaseModel):
     """ssh_sessions 的参数。"""
 
@@ -199,6 +213,18 @@ _SESSIONS = _schema(
     _SessionsArgs,
     "ssh_sessions",
     "查看或关闭当前隔离域内的 SSH 会话。",
+)
+
+_PROBE = _schema(
+    _ProbeArgs,
+    "ssh_probe",
+    "描述目标主机与工具版本，输出已脱敏，不含地址。",
+)
+
+_READ_IMAGE = _schema(
+    _ReadImageArgs,
+    "ssh_read_image",
+    "读取远端图片的类型、尺寸与字节数。",
 )
 
 
@@ -450,3 +476,62 @@ async def _(ctx: ToolContext) -> str:
             )
             return f"已关闭 {args.alias} 的会话"
     return f"{args.alias} 当前没有活动会话"
+
+
+@on_tools(_PROBE, custom_run=True, strict=True)
+async def _(ctx: ToolContext) -> str:
+    try:
+        args = _ProbeArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias 为必填字符串"
+
+    try:
+        service, conn = await _resolve(ctx, args.alias)
+    except _Denied:
+        return _denied_text(args.alias)
+    except Exception:
+        return _denied_text(args.alias)
+
+    cfg = DataManager().config
+    try:
+        text = await service.probe(conn)
+    except SSHError as exc:
+        return f"探测失败（{exc.category.value}）：{exc.message}"
+    except Exception as exc:
+        logger.warning(f"[ssh] probe failed: {exc.__class__.__name__}: {exc}")
+        return "探测失败：远端未返回结果"
+
+    return _clip(text, cfg.max_output_chars)
+
+
+@on_tools(_READ_IMAGE, custom_run=True, strict=True)
+async def _(ctx: ToolContext) -> str:
+    try:
+        args = _ReadImageArgs.model_validate(ctx.data)
+    except ValidationError:
+        return "参数不合法：alias 与 path 为必填字符串"
+
+    try:
+        service, conn = await _resolve(ctx, args.alias)
+    except _Denied:
+        return _denied_text(args.alias)
+    except Exception:
+        return _denied_text(args.alias)
+
+    try:
+        payload = await service.read_image(
+            conn,
+            args.path,
+            max_bytes=args.max_bytes or None,
+        )
+    except SSHError as exc:
+        return f"读取失败（{exc.category.value}）：{exc.message}"
+    except Exception as exc:
+        logger.warning(f"[ssh] read_image failed: {exc.__class__.__name__}: {exc}")
+        return "读取失败：远端未返回图片"
+
+    return (
+        f"图片已读取：{payload.path}\n"
+        f"类型={payload.mime_type} 尺寸={payload.width}x{payload.height} "
+        f"字节数={len(payload.data)}"
+    )
