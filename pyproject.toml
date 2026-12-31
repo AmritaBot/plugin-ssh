@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "SSH access plugin for Amrita: predefined servers, permission nodes, per-scope isolation"
 readme = "README.md"
 requires-python = ">=3.10, <3.14"
-license = { text = "AGPL-3.0-or-later" }
+license = { text = "MIT" }
 dependencies = [
     "amrita>=1.13.0",
     "mcp-ssh-reloaded>=1.0.0,<2.0.0",
@@ -30,6 +30,8 @@ module_name = "nonebot.adapters.onebot.v11"
 dev-dependencies = [
     "ruff>=0.12.8",
     "nonebot-plugin-orm[default]>=0.8.2",
+    "pytest>=8.4.1",
+    "ambot-inlinectl",
 ]
 package = true
 
